@@ -16,4 +16,5 @@ export type {
 export * as Engram from "./adapters/engram/client.js"
 export * as GentleAI from "./adapters/gentle-ai/cli.js"
 export * as SDD from "./sdd/dispatcher.js"
-export { IrisHarnessPlugin } from "./plugins/opencode.js"
+import IrisHarnessPlugin from "./plugins/opencode.js"
+export { IrisHarnessPlugin }

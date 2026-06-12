@@ -22,7 +22,7 @@ const phaseSchema = z.enum([
   "complete",
 ])
 
-export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
+const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
   const harness = makeHarness()
   const currentProject = typeof project === "string" ? project : project?.id ?? "unknown"
   const currentDirectory = directory ?? "."
@@ -206,3 +206,4 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
     },
   }
 }
+export default IrisHarnessPlugin
