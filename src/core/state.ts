@@ -4,7 +4,7 @@
 import * as fs from "node:fs/promises"
 import * as path from "node:path"
 import * as os from "node:os"
-import type { Phase, PhaseState, PhaseStatus, Run } from "./types.js"
+import type { Phase, PhaseState, PhaseStatus, Run, WorkspaceLayout } from "./types.js"
 
 const STATE_DIR = path.join(os.homedir(), ".local", "share", "opencode", "iris-harness", "runs")
 
@@ -46,10 +46,17 @@ const allPhases: ReadonlyArray<Phase> = [
   "complete",
 ]
 
-export const createRun = (runId: string, project: string, title: string): Run => ({
+export const createRun = (
+  runId: string,
+  project: string,
+  title: string,
+  projectRoot: string,
+  layout: WorkspaceLayout,
+): Run => ({
   runId,
   project,
   title,
+  projectRoot,
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
   phases: allPhases.map(makePhase),
@@ -57,6 +64,7 @@ export const createRun = (runId: string, project: string, title: string): Run =>
   memory: [],
   context: [],
   worktrees: [],
+  layout,
 })
 
 export const updatePhaseInRun = (
@@ -71,7 +79,7 @@ export const updatePhaseInRun = (
     return {
       ...p,
       status,
-      startedAt: p.startedAt ?? (status === "in_progress" ? now : p.startedAt),
+      startedAt: p.startedAt ?? (status === "in_progress" ? now : undefined),
       completedAt: status === "completed" || status === "failed" ? now : p.completedAt,
       error,
     }

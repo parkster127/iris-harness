@@ -22,7 +22,7 @@ const phaseSchema = z.enum([
   "complete",
 ])
 
-const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
+export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
   const harness = makeHarness()
   const currentProject = typeof project === "string" ? project : project?.id ?? "unknown"
   const currentDirectory = directory ?? "."
@@ -35,12 +35,19 @@ const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         args: {
           title: z.string().describe("Title of the run"),
           project: z.string().optional().describe("Project slug; defaults to current project"),
+          project_root: z.string().optional().describe("Project root directory; defaults to current"),
           load_context: z.boolean().optional().describe("Load Engram context for this project"),
         },
-        async execute(args: { title: string; project?: string; load_context?: boolean }) {
+        async execute(args: {
+          title: string
+          project?: string
+          project_root?: string
+          load_context?: boolean
+        }) {
           const runProject = args.project ?? currentProject
+          const projectRoot = args.project_root ?? currentDirectory
           const effect = Effect.gen(function* () {
-            const run = yield* harness.startRun(runProject, args.title)
+            const run = yield* harness.startRun(runProject, args.title, projectRoot)
             if (args.load_context) {
               yield* harness.loadContext(run.runId, runProject)
             }
@@ -120,6 +127,157 @@ const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
       },
 
+      iris_sdd_new: {
+        description:
+          "Create a new OpenSpec SDD change under openspec/changes/<change>. Scaffolds proposal.md and specs/.",
+        args: {
+          run_id: z.string().describe("Run ID to associate with the change"),
+          change_name: z.string().describe("Short kebab-case change name"),
+        },
+        async execute(args: { run_id: string; change_name: string }) {
+          const result = await Effect.runPromise(harness.sddNew(args.run_id, args.change_name))
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_sdd_sync: {
+        description:
+          "Sync harness run phase with Gentle-AI SDD status. Reads sdd-status and advances the run phase.",
+        args: {
+          run_id: z.string(),
+          change: z.string().optional().describe("Change name; uses run title or active change if omitted"),
+        },
+        async execute(args: { run_id: string; change?: string }) {
+          const result = await Effect.runPromise(harness.sddSync(args.run_id, args.change))
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_sdd_status: {
+        description:
+          "Get native Gentle-AI SDD status for an OpenSpec change. Uses PLANNING_HOME env.",
+        args: {
+          planning_home: z.string().describe("Path to openspec root"),
+          change: z.string().optional().describe("Change name"),
+        },
+        async execute(args: { planning_home: string; change?: string }) {
+          const result = await Effect.runPromise(SDD.dispatch(args.planning_home, args.change))
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_sdd_continue: {
+        description: "Get Gentle-AI SDD dispatcher routing for next action.",
+        args: {
+          planning_home: z.string(),
+          change: z.string().optional(),
+        },
+        async execute(args: { planning_home: string; change?: string }) {
+          const result = await Effect.runPromise(
+            GentleAI.sddContinue(args.planning_home, args.change),
+          )
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_worktree_create: {
+        description:
+          "Create a git worktree for a discovered repo and register it in the run. Repo name is discovered dynamically from project root.",
+        args: {
+          run_id: z.string(),
+          repo: z.string().describe("Repo name or relative path discovered under project root"),
+          branch: z.string().describe("Branch name to create/use"),
+          task: z.string().describe("Task prompt for the agent that will work here"),
+          base_branch: z.string().optional().describe("Base branch for new branch"),
+        },
+        async execute(args: {
+          run_id: string
+          repo: string
+          branch: string
+          task: string
+          base_branch?: string
+        }) {
+          const result = await Effect.runPromise(
+            harness.createWorktree(args.run_id, args.repo, args.branch, args.task, args.base_branch),
+          )
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_worktree_spawn: {
+        description: "Spawn an OpenCode agent in a worktree via termctrl.",
+        args: {
+          run_id: z.string(),
+          worktree_id: z.string(),
+        },
+        async execute(args: { run_id: string; worktree_id: string }) {
+          const result = await Effect.runPromise(
+            harness.spawnAgent(args.run_id, args.worktree_id),
+          )
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_worktree_stop: {
+        description: "Stop the OpenCode agent running in a worktree.",
+        args: {
+          run_id: z.string(),
+          worktree_id: z.string(),
+        },
+        async execute(args: { run_id: string; worktree_id: string }) {
+          const result = await Effect.runPromise(
+            harness.stopAgent(args.run_id, args.worktree_id),
+          )
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_worktree_commit: {
+        description: "Commit all changes in a worktree.",
+        args: {
+          run_id: z.string(),
+          worktree_id: z.string(),
+          message: z.string(),
+        },
+        async execute(args: { run_id: string; worktree_id: string; message: string }) {
+          const result = await Effect.runPromise(
+            harness.commitWorktree(args.run_id, args.worktree_id, args.message),
+          )
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_worktree_merge: {
+        description: "Merge a worktree branch into a target branch in the repo.",
+        args: {
+          run_id: z.string(),
+          worktree_id: z.string(),
+          target_branch: z.string(),
+        },
+        async execute(args: {
+          run_id: string
+          worktree_id: string
+          target_branch: string
+        }) {
+          const result = await Effect.runPromise(
+            harness.mergeWorktree(args.run_id, args.worktree_id, args.target_branch),
+          )
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_worktree_remove: {
+        description: "Remove a worktree and stop its agent.",
+        args: {
+          run_id: z.string(),
+          worktree_id: z.string(),
+        },
+        async execute(args: { run_id: string; worktree_id: string }) {
+          await Effect.runPromise(harness.removeWorktree(args.run_id, args.worktree_id))
+          return `Worktree ${args.worktree_id} removed`
+        },
+      },
+
       iris_engram_health: {
         description: "Check if Engram server is reachable.",
         args: {},
@@ -165,45 +323,35 @@ const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
       },
 
-      iris_sdd_status: {
-        description:
-          "Get native Gentle-AI SDD status for an OpenSpec change. Requires --planning-home.",
-        args: {
-          planning_home: z.string().describe("Path to openspec root"),
-          change: z.string().optional().describe("Change name"),
-        },
-        async execute(args: { planning_home: string; change?: string }) {
-          const result = await Effect.runPromise(SDD.dispatch(args.planning_home, args.change))
-          return JSON.stringify(result, null, 2)
-        },
-      },
-
-      iris_sdd_continue: {
-        description: "Get Gentle-AI SDD dispatcher routing for next action.",
-        args: {
-          planning_home: z.string(),
-          change: z.string().optional(),
-        },
-        async execute(args: { planning_home: string; change?: string }) {
-          const result = await Effect.runPromise(
-            GentleAI.sddContinue(args.planning_home, args.change),
-          )
-          return JSON.stringify(result, null, 2)
-        },
-      },
-
       iris_skill_registry_refresh: {
-        description: "Refresh Gentle-AI skill registry for a directory.",
+        description:
+          "Refresh the skill registry natively by scanning project and user skill directories. Writes .atl/skill-registry.md.",
         args: {
-          directory: z.string().optional().describe("Directory to scan; defaults to current"),
+          run_id: z.string().describe("Run ID to associate the registry refresh with"),
+          directory: z.string().optional().describe("Directory to scan; defaults to run project root"),
         },
-        async execute(args: { directory?: string }) {
-          const dir = args.directory ?? currentDirectory
-          await Effect.runPromise(GentleAI.refreshSkillRegistry(dir))
-          return `Skill registry refreshed for ${dir}`
+        async execute(args: { run_id: string; directory?: string }) {
+          const result = await Effect.runPromise(harness.refreshSkillRegistry(args.run_id, args.directory))
+          return JSON.stringify(result, null, 2)
+        },
+      },
+
+      iris_run_phase: {
+        description:
+          "Automate one SDD phase: sync SDD state, refresh skills, and spawn an agent (worktree for coding, project root for planning). Discovers repos dynamically under project root.",
+        args: {
+          run_id: z.string(),
+          change: z.string().optional().describe("Change name; uses active change if omitted"),
+          repo: z.string().optional().describe("Target repo name; auto-detected if omitted"),
+        },
+        async execute(args: { run_id: string; change?: string; repo?: string }) {
+          const result = await Effect.runPromise(harness.runPhase(args.run_id, args.change, args.repo))
+          return JSON.stringify(result, null, 2)
         },
       },
     },
   }
 }
-export default IrisHarnessPlugin
+
+const IrisHarnessPluginDefault = IrisHarnessPlugin
+export default IrisHarnessPluginDefault

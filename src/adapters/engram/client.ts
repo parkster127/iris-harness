@@ -7,6 +7,20 @@ import type { HarnessError } from "../../core/types.js"
 const ENGRAM_PORT = parseInt(process.env.ENGRAM_PORT ?? "7437", 10)
 const ENGRAM_URL = `http://127.0.0.1:${ENGRAM_PORT}`
 
+let sessionId: string | null = null
+
+const ensureSession = (project: string): Effect.Effect<string, HarnessError> =>
+  Effect.gen(function* () {
+    if (sessionId) return sessionId
+    const id = `iris-harness-${Date.now()}`
+    yield* engramFetch("/sessions", {
+      method: "POST",
+      body: JSON.stringify({ id, project }),
+    })
+    sessionId = id
+    return id
+  })
+
 export interface EngramObservation {
   readonly id?: number
   readonly title: string
@@ -58,10 +72,13 @@ export const engramHealth = (): Effect.Effect<boolean, never> =>
 export const saveObservation = (
   observation: EngramObservation,
 ): Effect.Effect<EngramObservation, HarnessError> =>
-  engramFetch("/observations", {
-    method: "POST",
-    body: JSON.stringify(observation),
-  }).pipe(Effect.map((res) => (res as EngramObservation | null) ?? observation))
+  Effect.gen(function* () {
+    const sid = yield* ensureSession(observation.project)
+    return yield* engramFetch("/observations", {
+      method: "POST",
+      body: JSON.stringify({ ...observation, session_id: sid }),
+    }).pipe(Effect.map((res) => (res as EngramObservation | null) ?? observation))
+  })
 
 export const getContext = (
   project: string,
