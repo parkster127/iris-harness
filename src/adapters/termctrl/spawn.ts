@@ -14,6 +14,17 @@ export interface TermctrlSession {
   readonly status: "running" | "stopped"
 }
 
+interface TermctrlListEntry {
+  readonly name: string
+  readonly status: {
+    readonly state: "running" | "stopped" | string
+    readonly exit: number | null
+  }
+  readonly launch?: {
+    readonly cwd?: string
+  }
+}
+
 const runTermctrl = (
   args: ReadonlyArray<string>,
 ): Effect.Effect<{ stdout: string; stderr: string }, HarnessError> =>
@@ -98,7 +109,12 @@ export const listAgents = (): Effect.Effect<ReadonlyArray<TermctrlSession>, Harn
   runTermctrl(["list", "--json"]).pipe(
     Effect.map(({ stdout }) => {
       try {
-        return JSON.parse(stdout) as ReadonlyArray<TermctrlSession>
+        const parsed = JSON.parse(stdout) as ReadonlyArray<TermctrlListEntry>
+        return parsed.map((entry) => ({
+          id: entry.name,
+          worktreePath: entry.launch?.cwd ?? "",
+          status: entry.status.state === "running" ? "running" : "stopped",
+        }))
       } catch {
         return []
       }
