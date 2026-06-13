@@ -376,6 +376,29 @@ export class HarnessLive implements Harness {
       return result
     })
   }
+
+  phaseStatus(
+    runId: string,
+    worktreeId?: string,
+  ): Effect.Effect<
+    {
+      runId: string
+      phase: Phase
+      phaseStatus: PhaseStatus
+      worktrees: ReadonlyArray<{
+        id: string
+        repo: string
+        branch: string
+        status: string
+        agentId: string
+        termctrlStatus?: "running" | "stopped" | "unknown"
+        snapshot?: string
+      }>
+    },
+    HarnessError
+  > {
+    return phaseStatusInternal(runId, worktreeId)
+  }
 }
 
 export const makeHarness = (): Harness => new HarnessLive()
@@ -539,6 +562,64 @@ const runPhaseInternal = (
       agentId: running.agentId,
       repo,
       skills,
+    }
+  })
+
+const phaseStatusInternal = (
+  runId: string,
+  worktreeId?: string,
+): Effect.Effect<
+  {
+    runId: string
+    phase: Phase
+    phaseStatus: PhaseStatus
+    worktrees: ReadonlyArray<{
+      id: string
+      repo: string
+      branch: string
+      status: string
+      agentId: string
+      termctrlStatus?: "running" | "stopped" | "unknown"
+      snapshot?: string
+    }>
+  },
+  HarnessError
+> =>
+  Effect.gen(function* () {
+    const run = yield* harnessGetRun(runId)
+    const currentPhase = run.phases.find((p) => p.name === run.currentPhase)
+
+    const agents = yield* Termctrl.listAgents().pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<Termctrl.TermctrlSession>))
+
+    const relevantWorktrees = worktreeId
+      ? run.worktrees.filter((w) => w.id === worktreeId)
+      : run.worktrees
+
+    const enriched = yield* Effect.forEach(relevantWorktrees, (w) =>
+      Effect.gen(function* () {
+        const agent = agents.find((a) => a.id === w.agentId)
+        const snapshot = agent
+          ? yield* Termctrl.showAgent(w.agentId).pipe(Effect.orElseSucceed(() => ""))
+          : undefined
+        const termctrlStatus: "running" | "stopped" | "unknown" =
+          agent?.status ?? (w.status === "running" ? "unknown" : "stopped")
+        return {
+          id: w.id,
+          repo: w.repo,
+          branch: w.branch,
+          status: w.status,
+          agentId: w.agentId,
+          termctrlStatus,
+          snapshot,
+        } as const
+      }),
+    )
+
+    return {
+      runId,
+      phase: run.currentPhase,
+      phaseStatus: currentPhase?.status ?? "pending",
+      worktrees: enriched,
     }
   })
 

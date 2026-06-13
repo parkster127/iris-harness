@@ -349,6 +349,19 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           return JSON.stringify(result, null, 2)
         },
       },
+
+      iris_harness_phase_status: {
+        description:
+          "Poll the status of a harness phase. Returns the run's current phase, the status of each worktree, and a recent termctrl screen snapshot for any running agents. If worktree_id is omitted, reports on all worktrees in the run.",
+        args: {
+          run_id: z.string(),
+          worktree_id: z.string().optional().describe("Specific worktree ID to poll; omit for all"),
+        },
+        async execute(args: { run_id: string; worktree_id?: string }) {
+          const result = await Effect.runPromise(harness.phaseStatus(args.run_id, args.worktree_id))
+          return JSON.stringify(result, null, 2)
+        },
+      },
     },
   }
 }

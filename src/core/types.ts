@@ -166,4 +166,24 @@ export interface Harness {
   ) => Effect.Effect<WorktreeEntry, HarnessError>
   readonly removeWorktree: (runId: string, worktreeId: string) => Effect.Effect<void, HarnessError>
   readonly verify: (runId: string, command: string) => Effect.Effect<VerificationResult, HarnessError>
+  readonly phaseStatus: (
+    runId: string,
+    worktreeId?: string,
+  ) => Effect.Effect<
+    {
+      runId: string
+      phase: Phase
+      phaseStatus: PhaseStatus
+      worktrees: ReadonlyArray<{
+        id: string
+        repo: string
+        branch: string
+        status: string
+        agentId: string
+        termctrlStatus?: "running" | "stopped" | "unknown"
+        snapshot?: string
+      }>
+    },
+    HarnessError
+  >
 }
