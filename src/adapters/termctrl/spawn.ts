@@ -4,6 +4,8 @@
 import { Effect } from "effect"
 import * as cp from "node:child_process"
 import * as util from "node:util"
+import * as fs from "node:fs"
+import * as path from "node:path"
 import type { HarnessError } from "../../core/types.js"
 
 const execFile = util.promisify(cp.execFile)
@@ -62,39 +64,63 @@ const runTermctrlStdin = (
     }),
   })
 
+export interface SpawnOptions {
+  readonly agentId: string
+  readonly worktreePath: string
+  readonly task: string
+  readonly model?: string
+  readonly env?: Record<string, string>
+}
+
 export const startAgent = (
-  agentId: string,
-  worktreePath: string,
-  task: string,
+  opts: SpawnOptions,
 ): Effect.Effect<TermctrlSession, HarnessError> => {
   return Effect.gen(function* () {
-    yield* runTermctrl([
-      "start",
-      agentId,
-      "--host",
-      "opentui",
-      "--cols",
-      "120",
-      "--rows",
-      "40",
-      "--cwd",
-      worktreePath,
-      "--",
-      "sh",
-      "-c",
-      `cd ${worktreePath} && opencode`,
-    ])
+    // Write task to file in worktree for reliable delivery (no stdin timing issues)
+    const taskFilePath = path.join(opts.worktreePath, ".opencode-task.md")
+    yield* Effect.tryPromise({
+      try: async () => fs.promises.writeFile(taskFilePath, opts.task, "utf-8").then(() => void 0),
+      catch: (e) => ({
+        _tag: "WorktreeError" as const,
+        message: e instanceof Error ? e.message : String(e),
+      }),
+    }).pipe(Effect.orElseSucceed(() => void 0))
 
-    // Wait for opencode to initialize
+    // Spawn opencode via termctrl with model in env
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...(opts.env ?? {}),
+      ...(opts.model ? { OPENCODE_MODEL: opts.model } : {}),
+    }
+
+    yield* Effect.tryPromise({
+      try: () =>
+        execFile("termctrl", [
+          "start", opts.agentId,
+          "--host", "opentui",
+          "--cols", "120",
+          "--rows", "40",
+          "--cwd", opts.worktreePath,
+          "--", "sh", "-c",
+          `cd ${opts.worktreePath} && opencode`,
+        ], { timeout: 30_000, env: spawnEnv }).then(() => void 0),
+      catch: (e) => ({
+        _tag: "WorktreeError" as const,
+        message: e instanceof Error ? e.message : String(e),
+      }),
+    })
+
+    // Wait for opencode to initialize, then send task
     yield* Effect.sleep("3 seconds")
 
-    yield* runTermctrlStdin(["send", agentId, "--stdin"], task)
-    yield* runTermctrl(["send", agentId, "enter"])
+    const initialPrompt = `Read .opencode-task.md in this directory and execute the instructions. Delete the file when done.`
+    yield* runTermctrlStdin(["send", opts.agentId, "--stdin"], initialPrompt)
+    yield* runTermctrl(["send", opts.agentId, "enter"])
 
     return {
-      id: agentId,
-      worktreePath,
-      status: "running",
+      id: opts.agentId,
+      worktreePath: opts.worktreePath,
+      status: "running" as const,
     }
   })
 }

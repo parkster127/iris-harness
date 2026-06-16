@@ -68,6 +68,8 @@ export interface WorktreeEntry {
   readonly task: string
   readonly status: "pending" | "running" | "completed" | "failed" | "merged"
   readonly createdAt: string
+  readonly retryCount?: number
+  readonly lastFeedback?: string
 }
 
 export interface VerificationResult {
@@ -182,6 +184,8 @@ export interface Harness {
         agentId: string
         termctrlStatus?: "running" | "stopped" | "unknown"
         snapshot?: string
+        feedback?: string
+        recommendation?: string
       }>
     },
     HarnessError

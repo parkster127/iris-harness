@@ -9,6 +9,19 @@ import * as Engram from "../adapters/engram/client.js"
 import * as GentleAI from "../adapters/gentle-ai/cli.js"
 import * as SDD from "../sdd/dispatcher.js"
 import type { Phase } from "../core/types.js"
+import {
+  formatStartRun,
+  formatGetRun,
+  formatUpdatePhase,
+  formatRunPhase,
+  formatPhaseStatus,
+  formatVerify,
+  formatSddNew,
+  formatMemory,
+  formatSkillRegistry,
+  formatWorktreeOp,
+  formatError,
+} from "./formatters.js"
 
 const phaseSchema = z.enum([
   "discovery",
@@ -54,7 +67,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
             return run
           })
           const result = await Effect.runPromise(effect)
-          return JSON.stringify(result, null, 2)
+          return formatStartRun(result)
         },
       },
 
@@ -63,7 +76,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         args: { run_id: z.string().describe("Run ID returned by iris_harness_start") },
         async execute(args: { run_id: string }) {
           const result = await Effect.runPromise(harness.getRun(args.run_id))
-          return JSON.stringify(result, null, 2)
+          return formatGetRun(result)
         },
       },
 
@@ -84,7 +97,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           const result = await Effect.runPromise(
             harness.updatePhase(args.run_id, args.phase, args.status, args.error),
           )
-          return JSON.stringify(result, null, 2)
+          return formatUpdatePhase(result)
         },
       },
 
@@ -111,7 +124,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
               source: "harness",
             }),
           )
-          return JSON.stringify(result, null, 2)
+          return formatMemory(result)
         },
       },
 
@@ -123,7 +136,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
         async execute(args: { run_id: string; command: string }) {
           const result = await Effect.runPromise(harness.verify(args.run_id, args.command))
-          return JSON.stringify(result, null, 2)
+          return formatVerify(result)
         },
       },
 
@@ -136,7 +149,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
         async execute(args: { run_id: string; change_name: string }) {
           const result = await Effect.runPromise(harness.sddNew(args.run_id, args.change_name))
-          return JSON.stringify(result, null, 2)
+          return formatSddNew(result)
         },
       },
 
@@ -200,7 +213,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           const result = await Effect.runPromise(
             harness.createWorktree(args.run_id, args.repo, args.branch, args.task, args.base_branch),
           )
-          return JSON.stringify(result, null, 2)
+          return formatWorktreeOp("created", result)
         },
       },
 
@@ -214,7 +227,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           const result = await Effect.runPromise(
             harness.spawnAgent(args.run_id, args.worktree_id),
           )
-          return JSON.stringify(result, null, 2)
+          return formatWorktreeOp("spawned", result)
         },
       },
 
@@ -228,7 +241,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           const result = await Effect.runPromise(
             harness.stopAgent(args.run_id, args.worktree_id),
           )
-          return JSON.stringify(result, null, 2)
+          return formatWorktreeOp("stopped", result)
         },
       },
 
@@ -243,7 +256,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           const result = await Effect.runPromise(
             harness.commitWorktree(args.run_id, args.worktree_id, args.message),
           )
-          return JSON.stringify(result, null, 2)
+          return formatWorktreeOp("committed", result)
         },
       },
 
@@ -262,7 +275,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
           const result = await Effect.runPromise(
             harness.mergeWorktree(args.run_id, args.worktree_id, args.target_branch),
           )
-          return JSON.stringify(result, null, 2)
+          return formatWorktreeOp("merged", result)
         },
       },
 
@@ -332,7 +345,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
         async execute(args: { run_id: string; directory?: string }) {
           const result = await Effect.runPromise(harness.refreshSkillRegistry(args.run_id, args.directory))
-          return JSON.stringify(result, null, 2)
+          return formatSkillRegistry(result)
         },
       },
 
@@ -346,7 +359,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
         async execute(args: { run_id: string; change?: string; repo?: string }) {
           const result = await Effect.runPromise(harness.runPhase(args.run_id, args.change, args.repo))
-          return JSON.stringify(result, null, 2)
+          return formatRunPhase(result)
         },
       },
 
@@ -359,7 +372,7 @@ export const IrisHarnessPlugin: Plugin = async ({ project, directory }) => {
         },
         async execute(args: { run_id: string; worktree_id?: string }) {
           const result = await Effect.runPromise(harness.phaseStatus(args.run_id, args.worktree_id))
-          return JSON.stringify(result, null, 2)
+          return formatPhaseStatus(result)
         },
       },
     },

@@ -15,6 +15,8 @@ import * as GentleAI from "../adapters/gentle-ai/cli.js"
 import * as SkillRegistry from "../adapters/skills/registry.js"
 import * as SDD from "../sdd/dispatcher.js"
 import * as State from "./state.js"
+import { buildPhaseTask as buildPhaseTaskDynamic } from "./task-builder.js"
+import { parseSnapshot, buildRetryTask, type FeedbackResult } from "./feedback.js"
 import type {
   Harness,
   HarnessError,
@@ -237,7 +239,7 @@ export class HarnessLive implements Harness {
   }
 
   spawnAgent(runId: string, worktreeId: string): Effect.Effect<WorktreeEntry, HarnessError> {
-    return spawnAgentInternal(runId, worktreeId)
+    return spawnAgentInternal(runId, worktreeId, undefined)
   }
 
   stopAgent(runId: string, worktreeId: string): Effect.Effect<WorktreeEntry, HarnessError> {
@@ -464,6 +466,41 @@ const createWorktreeInternal = (
       }),
     )
 
+    // Copy .env.local from original repo path for local dev config
+    const repoPath = path.join(run.projectRoot, repo)
+    yield* ignoreError(
+      Effect.tryPromise({
+        try: async () => {
+          for (const envFile of [".env.local", ".env"]) {
+            const src = path.join(repoPath, envFile)
+            try {
+              await fs.promises.access(src)
+              await fs.promises.copyFile(src, path.join(worktreePath, envFile))
+            } catch {
+              // file doesn't exist, skip
+            }
+          }
+        },
+        catch: () => void 0,
+      }),
+    )
+
+    // Install dependencies if package manager detected
+    yield* ignoreError(
+      Effect.tryPromise({
+        try: async () => {
+          const hasPnpm = await fs.promises.access(path.join(worktreePath, "pnpm-lock.yaml")).then(() => true).catch(() => false)
+          const hasNpm = await fs.promises.access(path.join(worktreePath, "package-lock.json")).then(() => true).catch(() => false)
+          if (hasPnpm) {
+            await exec("pnpm install --frozen-lockfile", { cwd: worktreePath, timeout: 120_000 })
+          } else if (hasNpm) {
+            await exec("npm ci", { cwd: worktreePath, timeout: 120_000 })
+          }
+        },
+        catch: () => void 0,
+      }),
+    )
+
     const worktree: WorktreeEntry = {
       id: worktreeId,
       repo,
@@ -486,6 +523,7 @@ const createWorktreeInternal = (
 const spawnAgentInternal = (
   runId: string,
   worktreeId: string,
+  phase?: Phase,
 ): Effect.Effect<WorktreeEntry, HarnessError> =>
   Effect.gen(function* () {
     const run = yield* harnessGetRun(runId)
@@ -497,7 +535,18 @@ const spawnAgentInternal = (
       })
     }
 
-    yield* Termctrl.startAgent(worktree.agentId, worktree.path, worktree.task)
+    // Model injection: coding/planning/verify/review/fix use GLM 5.2
+    const codingPhases: ReadonlyArray<Phase> = ["coding", "planning", "verify", "review", "fix", "archive"]
+    const model = phase && codingPhases.includes(phase)
+      ? "zai-coding-plan/glm-5.2"
+      : undefined
+
+    yield* Termctrl.startAgent({
+      agentId: worktree.agentId,
+      worktreePath: worktree.path,
+      task: worktree.task,
+      model,
+    })
 
     const updatedWorktree: WorktreeEntry = { ...worktree, status: "running" }
     const updated: Run = {
@@ -551,9 +600,24 @@ const runPhaseInternal = (
 
     const repo = repoEntry.name
     const branch = `iris/${run.runId}/${phase}`
-    const task = buildPhaseTask(phase, skills, changeName ?? sync.change ?? "unknown")
+
+    // Dynamic task builder: reads SDD artifacts, AGENTS.md, Engram context
+    const sddDispatch = sync.change
+      ? yield* SDD.dispatch(path.join(run.projectRoot, "openspec"), sync.change).pipe(
+          Effect.orElseSucceed(() => null),
+        )
+      : null
+    const task = yield* buildPhaseTaskDynamic({
+      phase,
+      changeName: changeName ?? sync.change ?? "unknown",
+      projectRoot: run.projectRoot,
+      repoName: repo,
+      skills,
+      sddStatus: sddDispatch?.details ?? null,
+    })
+
     const worktree = yield* createWorktreeInternal(runId, repo, branch, task)
-    const running = yield* spawnAgentInternal(runId, worktree.id)
+    const running = yield* spawnAgentInternal(runId, worktree.id, phase)
 
     return {
       phase,
@@ -598,9 +662,10 @@ const phaseStatusInternal = (
     const enriched = yield* Effect.forEach(relevantWorktrees, (w) =>
       Effect.gen(function* () {
         const agent = agents.find((a) => a.id === w.agentId)
-        const snapshot = agent
+        const rawSnapshot = agent
           ? yield* Termctrl.showAgent(w.agentId).pipe(Effect.orElseSucceed(() => ""))
-          : undefined
+          : ""
+        const feedback = rawSnapshot ? parseSnapshot(rawSnapshot) : null
         const termctrlStatus: "running" | "stopped" | "unknown" =
           agent?.status ?? (w.status === "running" ? "unknown" : "stopped")
         return {
@@ -610,7 +675,9 @@ const phaseStatusInternal = (
           status: w.status,
           agentId: w.agentId,
           termctrlStatus,
-          snapshot,
+          snapshot: rawSnapshot || undefined,
+          feedback: feedback ? `${feedback.state} (${feedback.confidence})` : undefined,
+          recommendation: feedback?.recommendation,
         } as const
       }),
     )
@@ -622,19 +689,3 @@ const phaseStatusInternal = (
       worktrees: enriched,
     }
   })
-
-const buildPhaseTask = (
-  phase: Phase,
-  skills: ReadonlyArray<SkillEntry>,
-  changeName: string,
-): string => {
-  const skillPaths = skills.map((s) => s.path).join("\n")
-  return `You are executing the "${phase}" phase for SDD change "${changeName}".
-
-Read these skill files BEFORE doing any work:
-${skillPaths || "(no specific skills for this phase)"}
-
-Follow the skill instructions exactly. Do not delegate. Write artifacts to openspec/changes/${changeName}/.
-Report completion by updating task checkboxes and, when applicable, creating apply-progress.md or verify-report.md.
-`
-}
